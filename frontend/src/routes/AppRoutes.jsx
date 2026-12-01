@@ -18,24 +18,37 @@ import SecurityEvents from '../pages/admin/SecurityEvents.jsx';
 import SystemHealth from '../pages/admin/SystemHealth.jsx';
 import ModelManagement from '../pages/admin/ModelManagement.jsx';
 import Alerts from '../pages/admin/Alerts.jsx';
+import WorkspaceLayout from '../layouts/WorkspaceLayout.jsx';
 export const AppRoutes = [
-  {path:'/access',element:<AccessPage/>},
-  {path:'/database-access',element:<DatabaseAccessPage/>},
-  {path:'/access-denied',element:<AccessDenied/>},
-  {element:<ProtectedRoute/>,children:[{element:<AppLayout/>,children:[
-    {path:'/app/dashboard',element:<EmployeeDashboard/>},
-    {path:'/app/query',element:<QueryWorkspace/>},
-    {path:'/app/history',element:<QueryHistory/>},
-    {path:'/app/profile',element:<Profile/>},
-  ]}]},
-  {element:<AdminRoute/>,children:[{element:<AdminLayout/>,children:[
-    {path:'/admin',element:<AdminDashboard/>},
-    {path:'/admin/users',element:<UserManagement/>},
-    {path:'/admin/permissions',element:<Permissions/>},
-    {path:'/admin/audit-logs',element:<AuditLogs/>},
-    {path:'/admin/security-events',element:<SecurityEvents/>},
-    {path:'/admin/health',element:<SystemHealth/>},
-    {path:'/admin/models',element:<ModelManagement/>},
-    {path:'/admin/alerts',element:<Alerts/>},
-  ]}]}
+  { path: '/access', element: <AccessPage /> },
+  { path: '/database-access', element: <DatabaseAccessPage /> },
+  { path: '/access-denied', element: <AccessDenied /> },
+  {
+    element: <ProtectedRoute />,
+    children: [
+      {
+        element: <WorkspaceLayout />,
+        children: [
+          { path: '/app/dashboard', element: <EmployeeDashboard /> },
+          { path: '/app/query', element: <QueryWorkspace /> },
+          { path: '/app/history', element: <QueryHistory /> },
+          { path: '/app/profile', element: <Profile /> },
+        ],
+      },
+    ],
+  },
+  {
+    element: <AdminRoute />, children: [{
+      element: <AdminLayout />, children: [
+        { path: '/admin', element: <AdminDashboard /> },
+        { path: '/admin/users', element: <UserManagement /> },
+        { path: '/admin/permissions', element: <Permissions /> },
+        { path: '/admin/audit-logs', element: <AuditLogs /> },
+        { path: '/admin/security-events', element: <SecurityEvents /> },
+        { path: '/admin/health', element: <SystemHealth /> },
+        { path: '/admin/models', element: <ModelManagement /> },
+        { path: '/admin/alerts', element: <Alerts /> },
+      ]
+    }]
+  }
 ];

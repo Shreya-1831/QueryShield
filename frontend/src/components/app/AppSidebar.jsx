@@ -1,3 +1,4 @@
+
 import { NavLink, Link } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -34,25 +35,48 @@ const admin = [
 ];
 
 export default function AppSidebar({ admin: adminMode = false }) {
-  const links = adminMode ? admin : employee;
-
   return (
     <aside className="app-sidebar">
       <Logo to={adminMode ? '/admin' : '/app/dashboard'} />
-      <div className="sidebar-label">{adminMode ? 'ADMINISTRATION' : 'WORKSPACE'}</div>
+
+      {adminMode && (
+        <>
+          <div className="sidebar-label">ADMINISTRATION</div>
+          <nav>
+            {admin.map(([to, label, Icon]) => (
+              <NavLink
+                end
+                key={to}
+                to={to}
+                className={({ isActive }) =>
+                  `sidebar-link ${isActive ? 'active' : ''}`
+                }
+              >
+                <Icon size={18} />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+          </nav>
+        </>
+      )}
+
+      <div className="sidebar-label">WORKSPACE</div>
       <nav>
-        {links.map(([to, label, Icon]) => (
+        {employee.map(([to, label, Icon]) => (
           <NavLink
             end
             key={to}
             to={to}
-            className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            className={({ isActive }) =>
+              `sidebar-link ${isActive ? 'active' : ''}`
+            }
           >
             <Icon size={18} />
             <span>{label}</span>
           </NavLink>
         ))}
       </nav>
+
       <div className="sidebar-bottom">
         <Link to="/" className="sidebar-link">
           <Globe size={18} />
