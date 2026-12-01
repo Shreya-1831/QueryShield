@@ -1,4 +1,3 @@
-
 import DataTable from '../app/DataTable.jsx';
 import { formatDate } from '../../utils/formatters.js';
 

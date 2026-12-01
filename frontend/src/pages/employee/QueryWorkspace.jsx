@@ -1,4 +1,3 @@
-
 import PageHeader from '../../components/common/PageHeader.jsx';
 import QueryEditor from '../../components/app/QueryEditor.jsx';
 import SQLPreview from '../../components/app/SQLPreview.jsx';
@@ -52,18 +51,21 @@ export default function QueryWorkspace() {
           {result.response && (
             <section className="panel">
               <h3>Response</h3>
-              <p>{result.response}</p>
+              <p style={{ margin: 0 }}>{result.response}</p>
             </section>
           )}
 
           {result.reason && (
             <div className="notice-card">
-              <strong>{result.stage || 'Request status'}</strong>
-              <p>{result.reason}</p>
-
-              {result.safe_alternative && (
-                <p>Safe alternative: {result.safe_alternative}</p>
-              )}
+              <div>
+                <strong>{result.stage || 'Request status'}</strong>
+                <p>{result.reason}</p>
+                {result.safe_alternative && (
+                  <p style={{ marginTop: '6px' }}>
+                    Safe alternative: {result.safe_alternative}
+                  </p>
+                )}
+              </div>
             </div>
           )}
 

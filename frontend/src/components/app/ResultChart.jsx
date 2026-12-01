@@ -1,4 +1,3 @@
-
 import {
   ResponsiveContainer,
   BarChart,
@@ -18,9 +17,7 @@ export default function ResultChart({ data, visualization }) {
   const keys = Object.keys(data[0] || {});
 
   // Prefer numeric data for the Y-axis.
-  const yKey = keys.find(
-    (key) => typeof data[0][key] === 'number'
-  );
+  const yKey = keys.find((key) => typeof data[0][key] === 'number');
 
   // A meaningful chart needs both a category and a numeric value.
   const xKey = keys.find((key) => key !== yKey);
@@ -37,7 +34,7 @@ export default function ResultChart({ data, visualization }) {
             data={data}
             margin={{ top: 12, right: 16, left: 8, bottom: 40 }}
           >
-            <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+            <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
 
             <XAxis
               dataKey={xKey}
@@ -45,11 +42,20 @@ export default function ResultChart({ data, visualization }) {
               textAnchor="end"
               interval="preserveStartEnd"
               height={65}
+              tick={{ fontSize: 12, fill: 'var(--text-muted)' }}
             />
 
-            <YAxis />
+            <YAxis tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
 
-            <Tooltip />
+            <Tooltip
+              contentStyle={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+                borderRadius: '8px',
+                color: 'var(--text)',
+                fontSize: '0.85rem',
+              }}
+            />
 
             <Bar
               dataKey={yKey}
