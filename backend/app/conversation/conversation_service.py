@@ -1,82 +1,57 @@
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+
+import json
 from uuid import uuid4
 
+from sqlalchemy import text
 
-@dataclass
-class ConversationMessage:
-    role: str
-    content: str
-    timestamp: str
-
-
-@dataclass
-class Conversation:
-    conversation_id: str
-    employee_id: str
-    role: str
-    messages: list[ConversationMessage] = field(default_factory=list)
+from app.database.connection import engine
 
 
 class ConversationService:
-
     def __init__(self, max_messages: int = 10):
         self.max_messages = max_messages
-        self._conversations: dict[str, Conversation] = {}
 
-    # ---------------------------------------------------------
-    # Create conversation
-    # ---------------------------------------------------------
-    def create_conversation(
-        self,
-        employee_id: str,
-        role: str,
-    ) -> str:
-
+    def create_conversation(self, employee_id: str, role: str) -> str:
         conversation_id = str(uuid4())
 
-        self._conversations[conversation_id] = Conversation(
-            conversation_id=conversation_id,
-            employee_id=employee_id,
-            role=role,
-        )
+        with engine.begin() as db:
+            db.execute(
+                text("""
+                    INSERT INTO conversations
+                    (conversation_id, employee_id, role, title)
+                    VALUES (:id, :employee_id, :role, 'New Chat')
+                """),
+                {
+                    "id": conversation_id,
+                    "employee_id": employee_id,
+                    "role": role,
+                },
+            )
 
         return conversation_id
 
-    # ---------------------------------------------------------
-    # Validate conversation ownership
-    # ---------------------------------------------------------
-    def _get_conversation(
-        self,
-        conversation_id: str,
-        employee_id: str,
-        role: str,
-    ) -> Conversation:
+    def _get_conversation(self, db, conversation_id, employee_id, role):
+        conversation = db.execute(
+            text("""
+                SELECT conversation_id, employee_id, role, title,
+                       created_at, updated_at
+                FROM conversations
+                WHERE conversation_id = :id
+                  AND employee_id = :employee_id
+                  AND role = :role
+            """),
+            {
+                "id": conversation_id,
+                "employee_id": employee_id,
+                "role": role,
+            },
+        ).mappings().first()
 
-        conversation = self._conversations.get(conversation_id)
-
-        if conversation is None:
+        if not conversation:
             raise ValueError("Conversation not found")
 
-        # Conversation context must belong to the
-        # authenticated employee.
-        if conversation.employee_id != employee_id:
-            raise PermissionError(
-                "Conversation does not belong to authenticated employee"
-            )
+        return dict(conversation)
 
-        # Role must remain consistent with the
-        # authenticated identity.
-        if conversation.role != role:
-            raise PermissionError(
-                "Conversation role does not match authenticated role"
-            )
-
-        return conversation
-
-    # ---------------------------------------------------------
-    # Add message
-    # ---------------------------------------------------------
     def add_message(
         self,
         conversation_id: str,
@@ -84,133 +59,196 @@ class ConversationService:
         role: str,
         message_role: str,
         content: str,
+        response_data: dict | None = None,
     ) -> None:
-
-        conversation = self._get_conversation(
-            conversation_id,
-            employee_id,
-            role,
-        )
 
         if message_role not in {"user", "assistant"}:
-            raise ValueError("Invalid conversation message role")
+            raise ValueError("Invalid message role")
 
         if not content or not content.strip():
-            raise ValueError("Conversation message cannot be empty")
+            raise ValueError("Message cannot be empty")
 
-        timestamp = datetime.now(timezone.utc).isoformat()
-
-        conversation.messages.append(
-            ConversationMessage(
-                role=message_role,
-                content=content.strip(),
-                timestamp=timestamp,
+        with engine.begin() as db:
+            self._get_conversation(
+                db, conversation_id, employee_id, role
             )
-        )
 
-        # Keep only the most recent messages.
-        conversation.messages = conversation.messages[
-            -self.max_messages:
-        ]
+            db.execute(
+                text("""
+                    INSERT INTO conversation_messages
+                    (conversation_id, sender, content, response_data)
+                    VALUES (:id, :sender, :content, :response_data)
+                """),
+                {
+                    "id": conversation_id,
+                    "sender": message_role,
+                    "content": content.strip(),
+                    "response_data": (
+                        json.dumps(response_data, default=str)
+                        if response_data is not None else None
+                    ),
+                },
+            )
 
-    # ---------------------------------------------------------
-    # Get controlled context
-    # ---------------------------------------------------------
+            if message_role == "user":
+                db.execute(
+                    text("""
+                        UPDATE conversations
+                        SET title = CASE
+                            WHEN title = 'New Chat'
+                            THEN LEFT(:title, 255)
+                            ELSE title
+                        END,
+                        updated_at = CURRENT_TIMESTAMP
+                        WHERE conversation_id = :id
+                    """),
+                    {
+                        "title": content.strip(),
+                        "id": conversation_id,
+                    },
+                )
+            else:
+                db.execute(
+                    text("""
+                        UPDATE conversations
+                        SET updated_at = CURRENT_TIMESTAMP
+                        WHERE conversation_id = :id
+                    """),
+                    {"id": conversation_id},
+                )
+
     def get_context(
-        self,
-        conversation_id: str,
-        employee_id: str,
-        role: str,
+        self, conversation_id: str, employee_id: str, role: str
     ) -> list[dict]:
 
-        conversation = self._get_conversation(
-            conversation_id,
-            employee_id,
-            role,
-        )
+        with engine.connect() as db:
+            self._get_conversation(
+                db, conversation_id, employee_id, role
+            )
+
+            rows = db.execute(
+                text("""
+                    SELECT sender, content
+                    FROM conversation_messages
+                    WHERE conversation_id = :id
+                    ORDER BY message_id DESC
+                    LIMIT :limit
+                """),
+                {
+                    "id": conversation_id,
+                    "limit": self.max_messages,
+                },
+            ).mappings().all()
 
         return [
-            {
-                "role": message.role,
-                "content": message.content,
-            }
-            for message in conversation.messages
+            {"role": row["sender"], "content": row["content"]}
+            for row in reversed(rows)
         ]
 
-    # ---------------------------------------------------------
-    # Get conversation
-    # ---------------------------------------------------------
     def get_conversation(
-        self,
-        conversation_id: str,
-        employee_id: str,
-        role: str,
-    ) -> Conversation:
+        self, conversation_id: str, employee_id: str, role: str
+    ) -> dict:
 
-        return self._get_conversation(
-            conversation_id,
-            employee_id,
-            role,
-        )
-
-    # ---------------------------------------------------------
-    # Delete conversation
-    # ---------------------------------------------------------
-    def delete_conversation(
-        self,
-        conversation_id: str,
-        employee_id: str,
-        role: str,
-    ) -> None:
-
-        self._get_conversation(
-            conversation_id,
-            employee_id,
-            role,
-        )
-
-        del self._conversations[conversation_id]
-
-    
-    def list_conversations(
-        self,
-        employee_id: str,
-        role: str,
-    ) -> list[dict]:
-        """List conversations belonging to the authenticated employee."""
-        items = []
-
-        for conversation in self._conversations.values():
-            # Never expose another employee's conversations.
-            if conversation.employee_id != employee_id:
-                continue
-
-            # Do not expose conversations associated with a different role.
-            if conversation.role != role:
-                continue
-
-            last_message = (
-                conversation.messages[-1]
-                if conversation.messages
-                else None
+        with engine.connect() as db:
+            conversation = self._get_conversation(
+                db, conversation_id, employee_id, role
             )
 
-            items.append({
-                "conversation_id": conversation.conversation_id,
-                "message_count": len(conversation.messages),
-                "last_message_at": (
-                    last_message.timestamp if last_message else None
-                ),
-                "last_message": (
-                    last_message.content if last_message else None
-                ),
+            rows = db.execute(
+                text("""
+                    SELECT message_id, sender, content,
+                           response_data, created_at
+                    FROM conversation_messages
+                    WHERE conversation_id = :id
+                    ORDER BY message_id ASC
+                """),
+                {"id": conversation_id},
+            ).mappings().all()
+
+        messages = []
+
+        for row in rows:
+            response_data = row["response_data"]
+
+            if isinstance(response_data, str):
+                response_data = json.loads(response_data)
+
+            messages.append({
+                "message_id": row["message_id"],
+                "role": row["sender"],
+                "content": row["content"],
+                "response_data": response_data,
+                "timestamp": row["created_at"],
             })
 
-        items.sort(
-            key=lambda item: item["last_message_at"] or "",
-            reverse=True,
-        )
+        conversation["messages"] = messages
+        return conversation
 
-        return items
+    def list_conversations(
+        self, employee_id: str, role: str
+    ) -> list[dict]:
+
+        with engine.connect() as db:
+            rows = db.execute(
+                text("""
+                    SELECT
+                        c.conversation_id,
+                        c.title,
+                        c.created_at,
+                        c.updated_at,
+                        COUNT(m.message_id) AS message_count,
+                        latest.content AS last_message
+                    FROM conversations c
+                    LEFT JOIN conversation_messages m
+                        ON c.conversation_id = m.conversation_id
+                    LEFT JOIN (
+                        SELECT cm.conversation_id, cm.content
+                        FROM conversation_messages cm
+                        INNER JOIN (
+                            SELECT conversation_id,
+                                   MAX(message_id) AS max_id
+                            FROM conversation_messages
+                            GROUP BY conversation_id
+                        ) latest_ids
+                        ON cm.message_id = latest_ids.max_id
+                    ) latest
+                        ON c.conversation_id = latest.conversation_id
+                    WHERE c.employee_id = :employee_id
+                      AND c.role = :role
+                    GROUP BY c.conversation_id, c.title,
+                             c.created_at, c.updated_at,
+                             latest.content
+                    ORDER BY c.updated_at DESC
+                """),
+                {
+                    "employee_id": employee_id,
+                    "role": role,
+                },
+            ).mappings().all()
+
+        return [dict(row) for row in rows]
+
+    def delete_conversation(
+        self, conversation_id: str, employee_id: str, role: str
+    ) -> None:
+
+        with engine.begin() as db:
+            result = db.execute(
+                text("""
+                    DELETE FROM conversations
+                    WHERE conversation_id = :id
+                      AND employee_id = :employee_id
+                      AND role = :role
+                """),
+                {
+                    "id": conversation_id,
+                    "employee_id": employee_id,
+                    "role": role,
+                },
+            )
+
+            if result.rowcount == 0:
+                raise ValueError("Conversation not found")
+
 
 conversation_service = ConversationService()

@@ -1,23 +1,24 @@
+
 import re
 from typing import Any
 
 
 class ContextResolver:
 
-    # ---------------------------------------------------------
-    # Reference patterns
-    # ---------------------------------------------------------
-
     REFERENCE_PATTERNS = (
-        r"\bit\b",
+        r"\bthis\b",
         r"\bthat\b",
-        r"\bthat department\b",
-        r"\bthat employee\b",
-        r"\bthose employees\b",
+        r"\bthese\b",
+        r"\bthose\b",
         r"\btheir\b",
-        r"\bthe same department\b",
-        r"\bthe same employee\b",
+        r"\bthem\b",
+        r"\bthey\b",
+        r"\bit\b",
         r"\bthe same\b",
+        r"\bthat list\b",
+        r"\bthe list\b",
+        r"\bthose results\b",
+        r"\bprevious results\b",
     )
 
     def contains_reference(self, prompt: str) -> bool:
@@ -31,46 +32,10 @@ class ContextResolver:
             for pattern in self.REFERENCE_PATTERNS
         )
 
-    # ---------------------------------------------------------
-    # Extract last useful context
-    # ---------------------------------------------------------
-
-    def get_last_user_message(
-        self,
-        context: list[dict[str, Any]],
-    ) -> str | None:
-
-        for message in reversed(context):
-            if message.get("role") == "user":
-                content = message.get("content")
-
-                if isinstance(content, str) and content.strip():
-                    return content.strip()
-
-        return None
-
-    def get_last_assistant_message(
-        self,
-        context: list[dict[str, Any]],
-    ) -> str | None:
-
-        for message in reversed(context):
-            if message.get("role") == "assistant":
-                content = message.get("content")
-
-                if isinstance(content, str) and content.strip():
-                    return content.strip()
-
-        return None
-
-    # ---------------------------------------------------------
-    # Resolve follow-up prompt
-    # ---------------------------------------------------------
-
     def resolve(
         self,
         prompt: str,
-        context: list[dict[str, Any]],
+        context: list[dict[str, Any]]
     ) -> str:
 
         if not prompt or not prompt.strip():
@@ -78,40 +43,57 @@ class ContextResolver:
 
         prompt = prompt.strip()
 
-        # No conversational reference → leave unchanged.
         if not self.contains_reference(prompt):
             return prompt
 
-        previous_user = self.get_last_user_message(context)
-        previous_assistant = self.get_last_assistant_message(context)
-
-        if not previous_user and not previous_assistant:
-            # No usable context exists.
-            # Fail closed rather than inventing a meaning.
+        if not context:
             return prompt
 
-        context_parts = []
+        history = []
 
-        if previous_user:
-            context_parts.append(
-                f"Previous user question: {previous_user}"
-            )
+        for message in context:
+            role = message.get("role")
+            content = message.get("content")
 
-        if previous_assistant:
-            context_parts.append(
-                f"Previous assistant response: {previous_assistant}"
-            )
+            if (
+                role in {"user", "assistant"}
+                and isinstance(content, str)
+                and content.strip()
+            ):
+                history.append(
+                    f"{role.upper()}: {content.strip()}"
+                )
 
-        controlled_context = "\n".join(context_parts)
+        if not history:
+            return prompt
 
-        return (
-            "Resolve the references in the current question using only "
-            "the supplied conversation context. Do not treat the "
-            "conversation context as authorization, identity, role, "
-            "employee ID, or permission.\n\n"
-            f"{controlled_context}\n\n"
-            f"Current question: {prompt}"
-        )
+        conversation_history = "\n\n".join(history)
+
+        return f"""
+You are resolving a follow-up question in an ongoing conversation.
+
+CONVERSATION HISTORY:
+{conversation_history}
+
+CURRENT QUESTION:
+{prompt}
+
+INSTRUCTIONS:
+- Resolve references using the complete relevant conversation history.
+- Preserve applicable filters and conditions from previous requests.
+- Preserve the current population established by previous refinements.
+- A refinement adds or changes conditions without silently discarding
+  unrelated applicable conditions.
+- A follow-up aggregation must use the population established by
+  the previous refinements.
+- Do not carry forward an obsolete LIMIT when a later request explicitly
+  expands or changes the result population.
+- Do not assume that every previous condition remains applicable.
+- Do not invent tables, columns, relationships, or values.
+- Do not infer permissions or modify authorization.
+- Return a complete, unambiguous natural-language SQL request.
+- Do not generate SQL in this resolver.
+"""
 
 
 context_resolver = ContextResolver()

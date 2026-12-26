@@ -1,4 +1,3 @@
-
 import api from './apiClient.js';
 
 export async function getQueryHistory() {

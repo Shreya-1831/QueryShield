@@ -1,141 +1,122 @@
+
 from sqlalchemy import text
 
 from app.policy.policy_service import get_user_policy
 from app.database.connection import engine
 
 
-def _get_authorized_relationships(authorized_tables: set[str]) -> list[str]:
-    """
-    Discover foreign-key relationships from MySQL.
+def _get_column_metadata(tables: dict) -> dict:
+    names = sorted(tables)
 
-    Only relationships where BOTH tables are authorized are returned.
-    """
+    if not names:
+        return {}
 
-    if not authorized_tables:
-        return []
+    placeholders = ", ".join(f":t{i}" for i in range(len(names)))
+    params = {f"t{i}": table for i, table in enumerate(names)}
 
-    placeholders = ", ".join(
-        f":table_{i}" for i in range(len(authorized_tables))
-    )
-
-    params = {
-        f"table_{i}": table
-        for i, table in enumerate(sorted(authorized_tables))
-    }
-
-    query = text(
-        f"""
-        SELECT
-            TABLE_NAME AS child_table,
-            COLUMN_NAME AS child_column,
-            REFERENCED_TABLE_NAME AS parent_table,
-            REFERENCED_COLUMN_NAME AS parent_column
-        FROM information_schema.KEY_COLUMN_USAGE
+    query = text(f"""
+        SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLUMN_COMMENT
+        FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE()
-          AND REFERENCED_TABLE_NAME IS NOT NULL
           AND TABLE_NAME IN ({placeholders})
-          AND REFERENCED_TABLE_NAME IN ({placeholders})
-        ORDER BY TABLE_NAME, COLUMN_NAME
-        """
-    )
-
-    # The same named placeholders cannot be reused safely with
-    # separate IN lists, so build a second set for the referenced tables.
-    query = text(
-        f"""
-        SELECT
-            TABLE_NAME AS child_table,
-            COLUMN_NAME AS child_column,
-            REFERENCED_TABLE_NAME AS parent_table,
-            REFERENCED_COLUMN_NAME AS parent_column
-        FROM information_schema.KEY_COLUMN_USAGE
-        WHERE TABLE_SCHEMA = DATABASE()
-          AND REFERENCED_TABLE_NAME IS NOT NULL
-          AND TABLE_NAME IN (
-              {", ".join(f":child_{i}" for i in range(len(authorized_tables)))}
-          )
-          AND REFERENCED_TABLE_NAME IN (
-              {", ".join(f":parent_{i}" for i in range(len(authorized_tables)))}
-          )
-        ORDER BY TABLE_NAME, COLUMN_NAME
-        """
-    )
-
-    params = {}
-
-    for i, table in enumerate(sorted(authorized_tables)):
-        params[f"child_{i}"] = table
-        params[f"parent_{i}"] = table
+        ORDER BY TABLE_NAME, ORDINAL_POSITION
+    """)
 
     with engine.connect() as db:
         rows = db.execute(query, params).mappings().all()
 
-    relationships = []
+    metadata = {}
 
     for row in rows:
-        relationships.append(
-            f"{row['child_table']}.{row['child_column']} = "
-            f"{row['parent_table']}.{row['parent_column']}"
+        table = row["TABLE_NAME"]
+        column = row["COLUMN_NAME"]
+
+        if column not in tables[table]:
+            continue
+
+        description = row["COLUMN_COMMENT"]
+
+        metadata.setdefault(table, []).append(
+            f"  - {table}.{column} ({row['COLUMN_TYPE']})"
+            + (f" — {description}" if description else "")
         )
 
-    return relationships
+    return metadata
+
+
+def _get_authorized_relationships(tables: set[str]) -> list[str]:
+    if not tables:
+        return []
+
+    names = sorted(tables)
+
+    params = {
+        f"child_{i}": t for i, t in enumerate(names)
+    }
+    params.update({
+        f"parent_{i}": t for i, t in enumerate(names)
+    })
+
+    children = ", ".join(f":child_{i}" for i in range(len(names)))
+    parents = ", ".join(f":parent_{i}" for i in range(len(names)))
+
+    query = text(f"""
+        SELECT TABLE_NAME, COLUMN_NAME,
+               REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+        FROM information_schema.KEY_COLUMN_USAGE
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND REFERENCED_TABLE_NAME IS NOT NULL
+          AND TABLE_NAME IN ({children})
+          AND REFERENCED_TABLE_NAME IN ({parents})
+        ORDER BY TABLE_NAME, COLUMN_NAME
+    """)
+
+    with engine.connect() as db:
+        rows = db.execute(query, params).mappings().all()
+
+    return [
+        f"{r['TABLE_NAME']}.{r['COLUMN_NAME']} = "
+        f"{r['REFERENCED_TABLE_NAME']}.{r['REFERENCED_COLUMN_NAME']}"
+        for r in rows
+    ]
 
 
 def build_schema_context(employee_id: str) -> str:
-    """
-    Build the schema available to the authenticated user.
-
-    The schema contains:
-    - authorized tables
-    - authorized columns
-    - authorized row restrictions
-    - database-defined relationships between authorized tables
-    """
-
     policy = get_user_policy(employee_id)
 
     if not policy:
         raise PermissionError("No active data policy found")
 
-    schemas = []
-
-    for table, data in policy["tables"].items():
-
-        allowed_columns = sorted(data["allowed_columns"])
-
-        if not allowed_columns:
-            continue
-
-        schemas.append(
-            f"TABLE {table}\n"
-            f"COLUMNS:\n"
-            + "\n".join(
-                f"    - {column}"
-                for column in allowed_columns
-            )
-        )
-
-    if not schemas:
-        raise PermissionError("No authorized schema available")
-
-    authorized_tables = {
-        table
+    authorized = {
+        table: set(data["allowed_columns"])
         for table, data in policy["tables"].items()
         if data["allowed_columns"]
     }
 
-    relationships = _get_authorized_relationships(
-        authorized_tables
-    )
+    if not authorized:
+        raise PermissionError("No authorized schema available")
+
+    metadata = _get_column_metadata(authorized)
+    schemas = []
+
+    for table in sorted(authorized):
+        columns = metadata.get(table, [])
+
+        if columns:
+            schemas.append(
+                f"TABLE: {table}\nAUTHORIZED COLUMNS:\n"
+                + "\n".join(columns)
+            )
+
+    if not schemas:
+        raise PermissionError("No authorized schema available")
+
+    relationships = _get_authorized_relationships(set(authorized))
 
     context = "\n\n".join(schemas)
 
     if relationships:
         context += "\n\nAUTHORIZED RELATIONSHIPS:\n"
-
-        context += "\n".join(
-            f"    - {relationship}"
-            for relationship in relationships
-        )
+        context += "\n".join(f"  - {r}" for r in relationships)
 
     return context

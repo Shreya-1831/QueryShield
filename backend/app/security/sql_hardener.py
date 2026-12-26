@@ -189,16 +189,10 @@ def harden_sql(sql: str) -> tuple[bool, str, str | None]:
             if isinstance(node, exp.CTE):
                 return False, "CTE queries are not currently supported", None
 
-        # Apply a limit to each SELECT scope. This bounds returned rows
-        # per SELECT but does NOT guarantee bounded database scan work.
-        for select in tree.find_all(exp.Select):
-            reason = _clamp_limit(select, MAX_ROWS)
-            if reason:
-                return False, reason, None
-
-        # The root SELECT is included by find_all in normal SQLGlot ASTs.
-        # Verify it explicitly to avoid relying on traversal assumptions.
+        # Apply the row limit only to the outermost SELECT.
+        # Do not inject LIMIT into nested SELECT statements.
         reason = _clamp_limit(tree, MAX_ROWS)
+
         if reason:
             return False, reason, None
 

@@ -20,7 +20,8 @@ OLLAMA_URL = f"{OLLAMA_HOST.rstrip('/')}/api/generate"
 
 DEFAULT_OLLAMA_MODEL = os.getenv(
     "OLLAMA_MODEL",
-    "qwen2.5-coder:7b"
+    # "qwen2.5-coder:7b"
+    "qwen2.5-coder:3b"
 )
 
 def get_active_model() -> str:
@@ -154,22 +155,52 @@ STRICT RULES:
 - Treat the authorized schema as the complete set of data available to you.
 - If the requested information cannot be obtained from the authorized schema,
   do not invent an alternative field.
+- Treat each table's column list independently.
+- A column listed under one table must never be assumed to
+  exist in another table.
+- Do not move columns between tables based on their meaning.
+- If a requested attribute or column does not exist in the authorized schema, 
+  select NULL AS <requested_column_name> for that missing column.
+- NEVER alias an existing column from any table to represent a missing 
+  requested column (e.g., NEVER write d.department_name AS city).
 
 2. SEMANTIC UNDERSTANDING
 - Understand what information the user is actually asking for.
-- Select columns based on their meaning and relationship to the user's request,
-  not merely because their names contain similar words.
-- Prefer the column that most directly represents the requested information.
+- Identify the intended meaning of each requested attribute before
+  selecting columns.
+- Select columns based on their documented meaning and relationship
+  to the user's request, not merely because their names contain
+  similar words.
+- Prefer the column that most directly represents the requested
+  information.
+- Use table and column descriptions provided in the authorized schema
+  as semantic metadata when available.
+- Do not infer a column's business meaning solely from its name,
+  position, data type, or relationship with another table.
+- Distinguish between attributes belonging to an entity and attributes
+  belonging to related entities.
+- A relationship between two tables establishes how their records
+  are connected; it does not make their attributes interchangeable.
 - When both a human-readable/descriptive column and a technical
   identifier/code/key column represent the same concept, prefer the
-  human-readable/descriptive column unless the user explicitly asks for
-  the identifier, code, key, or ID.
+  human-readable/descriptive column unless the user explicitly asks
+  for the identifier, code, key, or ID.
 - Do not expose an internal identifier when an authorized descriptive
   representation is available.
-- Do not assume that a column ending in "_id" is the desired answer unless
-  the user explicitly requests an ID or identifier.
+- Do not assume that a column ending in "_id" is the desired answer
+  unless the user explicitly requests an ID or identifier.
+- Never substitute a related category, classification, identifier,
+  or attribute for the actual requested information.
+- When multiple columns could represent the requested concept,
+  prefer the column whose documented meaning most directly matches
+  the user's intent.
 - Apply this reasoning dynamically to ANY table and ANY column.
-- Do not rely on hardcoded domain-specific mappings.
+- Do not rely on hardcoded domain-specific mappings or assumptions.
+- If the available schema and its descriptions cannot establish
+  the requested meaning reliably, do not invent a mapping or
+  substitute an unrelated attribute.
+- Match every requested attribute to its actual meaning in the
+  authorized schema.
 
 3. USER INTENT
 - Return the information that best answers the user's actual request.
@@ -219,6 +250,17 @@ STRICT RULES:
 - Never JOIN a table that is not present in the authorized schema.
 - When an authorized relationship provides a more meaningful representation
   of the requested information, use that relationship.
+- Every column reference must belong to the exact table in which
+  that column is defined in the AUTHORIZED SCHEMA.
+- When using table aliases, qualify each column with its correct
+  owning table alias.
+- Never reference a column through another table's alias,
+  even when that table is joined.
+- Use the schema's actual column names. Never substitute a
+  semantically similar column from another table.
+- Use the actual stored values and casing indicated by the
+  authorized schema or provided schema metadata.
+
 
 8. AGGREGATIONS
 - For aggregate queries, select the dimensions and measures that directly
@@ -276,9 +318,14 @@ Generate the safest and most semantically appropriate SELECT query possible.
             "model": model,
             "prompt": full_prompt,
             "stream": False,
+            # "options": {
+            #     "temperature": 0,
+            #     "num_predict": 256
+            # }
             "options": {
                 "temperature": 0,
-                "num_predict": 256
+                "num_predict": 160,
+                "num_ctx": 4096
             }
         },
         timeout=120

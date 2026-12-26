@@ -181,56 +181,68 @@ class AuditService:
                 "window_minutes": self.REPEATED_EVENT_WINDOW_MINUTES,
             },
         ).first() is not None
-
-
     
     def get_query_history(
         self,
         employee_id: str,
         role: str,
         limit: int = 100,
+        filter_employee_id: str | None = None,
     ) -> list[dict]:
-        """Return query history belonging to the authenticated user."""
+        """Return query history based on authenticated user role."""
 
-        user_id = self._get_user_id(employee_id)
+        role = role.strip().lower()
 
-        if user_id is None:
-            return []
+        if role not in ("admin", "employee"):
+            raise PermissionError("Invalid user role")
 
-        # Limit the number of returned records.
+        # Employees can access only their own history.
+        if role == "employee":
+            if filter_employee_id and filter_employee_id != employee_id:
+                raise PermissionError("Employees can only view their own query history")
+
+            filter_employee_id = employee_id
+
         limit = max(1, min(limit, 500))
+
+        query = """
+            SELECT
+                q.query_id,
+                u.employee_id,
+                q.prompt,
+                q.generated_sql,
+                q.status,
+                q.created_at,
+                q.intent,
+                q.risk_level,
+                q.authorization_decision,
+                q.privacy_decision,
+                q.execution_status,
+                q.row_count,
+                q.execution_time_ms,
+                q.total_time_ms
+            FROM query_history q
+            JOIN users u ON q.user_id = u.user_id
+        """
+
+        params = {"limit": limit}
+
+        if filter_employee_id:
+            query += " WHERE u.employee_id = :filter_employee_id"
+            params["filter_employee_id"] = filter_employee_id
+
+        query += " ORDER BY q.created_at DESC, q.query_id DESC LIMIT :limit"
 
         with engine.connect() as db:
             rows = db.execute(
-                text("""
-                    SELECT
-                        query_id,
-                        prompt,
-                        generated_sql,
-                        status,
-                        created_at,
-                        intent,
-                        risk_level,
-                        authorization_decision,
-                        privacy_decision,
-                        execution_status,
-                        row_count,
-                        execution_time_ms,
-                        total_time_ms
-                    FROM query_history
-                    WHERE user_id = :user_id
-                    ORDER BY created_at DESC, query_id DESC
-                    LIMIT :limit
-                """),
-                {
-                    "user_id": user_id,
-                    "limit": limit,
-                },
+                text(query),
+                params,
             ).mappings().all()
 
         return [
             {
                 "query_id": row["query_id"],
+                "employee_id": row["employee_id"],
                 "prompt": row["prompt"],
                 "generated_sql": row["generated_sql"],
                 "status": row["status"],
